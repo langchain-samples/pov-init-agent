@@ -27,7 +27,7 @@ LANGSMITH_GATEWAY_URL = os.environ.get(
 )
 
 
-def get_model():
+def get_model(model: str | None = None, gateway_headers: dict | None = None, api_key: str | None = None, **model_kwargs):
     """The chat model used by both the agent and the LLM-as-judge evaluators.
 
     Routes through the LangSmith LLM Gateway by default so every model call
@@ -35,22 +35,32 @@ def get_model():
     redaction — the only control that survives misconfigured app code, because
     it is enforced at the network layer. Set USE_LANGSMITH_GATEWAY=false in .env
     to fall back to a direct provider call.
+
+    ``gateway_headers`` are ``X-Gateway-*`` request headers (for example
+    ``{"X-Gateway-Cost-Center": "support-voice"}``). The gateway records each
+    one on its trace as ``gateway.<name>`` metadata, groups spend by it in the
+    Usage tab, and can scope policies to it. ``api_key`` overrides the LangSmith
+    key the gateway sees (for example a dedicated per-agent key). Any other
+    keyword (``timeout``, ``max_retries``, ...) is passed to the chat model.
     """
-    model = os.environ.get("MODEL", DEFAULT_MODEL)
+    model = model or os.environ.get("MODEL", DEFAULT_MODEL)
     use_gateway = os.environ.get("USE_LANGSMITH_GATEWAY", "true").lower() == "true"
 
     if use_gateway:
-        api_key = os.environ.get("LANGSMITH_API_KEY_GATEWAY") or os.environ["LANGSMITH_API_KEY"]
+        api_key = api_key or os.environ.get("LANGSMITH_API_KEY_GATEWAY") or os.environ["LANGSMITH_API_KEY"]
         # The gateway addresses models by bare id (no "provider:" prefix).
         model_name = model.split(":", 1)[-1]
+        extra = {"default_headers": gateway_headers} if gateway_headers else {}
         return init_chat_model(
             model_name,
             model_provider="openai",
             base_url=LANGSMITH_GATEWAY_URL,
             api_key=api_key,
+            **extra,
+            **model_kwargs,
         )
 
-    return init_chat_model(model)
+    return init_chat_model(model, **model_kwargs)
 
 
 # ── LangSmith object names ───────────────────────────────────────────────────

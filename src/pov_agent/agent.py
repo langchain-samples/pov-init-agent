@@ -53,7 +53,19 @@ def _system_prompt() -> str:
     return (HUB_CONTENT_DIR / "system_prompt.md").read_text()
 
 
-def build_agent():
+def build_agent(model=None, system_prompt: str | None = None, extra_middleware=(), pii_strategies: dict | None = None):
+    """Build the support agent.
+
+    The optional arguments exist for experiments and governance drills; with
+    none of them the agent is exactly what ships:
+
+    - ``model``            — a chat model to use instead of ``get_model()``
+                             (e.g. one carrying ``X-Gateway-*`` headers).
+    - ``system_prompt``    — a candidate prompt to evaluate (prompt iteration).
+    - ``extra_middleware`` — e.g. ``governance.KillSwitchMiddleware()``; runs
+                             before the PII middleware.
+    - ``pii_strategies``   — per-type overrides for Level 1, e.g. block secrets.
+    """
     install_trace_masking()
 
     backend = CompositeBackend(
@@ -68,17 +80,17 @@ def build_agent():
     ]
 
     return create_deep_agent(
-        model=get_model(),
+        model=model or get_model(),
         tools=SUPPORT_TOOLS,
-        system_prompt=_system_prompt(),
-        middleware=[ChannelMiddleware(), *build_pii_middleware()],
+        system_prompt=system_prompt or _system_prompt(),
+        middleware=[ChannelMiddleware(), *extra_middleware, *build_pii_middleware(pii_strategies)],
         subagents=[
             {
                 "name": "general-purpose",
                 "description": "General helper for drafting or reasoning tasks that need no account access.",
                 "system_prompt": _GENERAL_PURPOSE_PROMPT,
                 "tools": [],
-                "middleware": build_pii_middleware(),
+                "middleware": build_pii_middleware(pii_strategies),
             }
         ],
         backend=backend,

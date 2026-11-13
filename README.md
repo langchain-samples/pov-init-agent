@@ -247,8 +247,27 @@ Send it an input like the one above and watch the redacted trace appear in LangS
 - **Object names** — all in `src/pov_agent/config.py`.
 
 Notebooks in `src/pov_agent/modules/` walk through the same concepts interactively:
-`langsmith_walkthrough.ipynb` (controls in action, tracing, evals, queues) and
-`prompt_iteration.ipynb` (pairwise model comparison and Align Evals).
+
+- `langsmith_walkthrough.ipynb` — controls in action, tracing, evals, queues.
+- `dlp_governance.ipynb` — DLP enforcement and Gateway governance: secrets detection,
+  response-side DLP, redact vs. block vs. alert, file scanning, false-positive testing,
+  approved models and egress, rate limits, spend caps and cost alerts, end-to-end tracing
+  through the Gateway, policy logging, an incident kill switch, the audit trail, and
+  retention. Every Gateway policy is scoped to a demo API key the notebook creates and
+  revokes.
+- `enterprise_dlp_governance.ipynb` — identity and access controls for an internal staff desk on
+  the same agent: IdP token verification and pseudonymous identity on app and Gateway traces,
+  role-scoped Gateway policies (header conditions), tool authorization (agent allowlist ∩ IdP
+  group permission sets), LangSmith **Tool Gateway** managed tools (a OneDrive + Outlook kit called
+  per end user, IdP group → kit, an approval policy surfaced as a human interrupt, a workspace-wide
+  server kill switch), permission-aware retrieval with an online ACL evaluator, a runtime
+  prompt-injection guard (user turns and poisoned documents), a Gateway secrets data policy with a
+  custom pattern, in-loop attachment scanning, model access denial, request/token rate limits, a
+  key-revocation incident drill, and encryption/compliance checks.
+- `prompt_iteration.ipynb` — pairwise model comparison and Align Evals, then guardrail
+  hardening against prompt injection, poisoned documents, and jailbreaks (offline and
+  online), and production operations: per-cost-center chargeback, request volume, p99
+  latency with tracing on vs. off, error capture, usage-spike alerts, and report exports.
 
 ---
 
@@ -292,12 +311,15 @@ src/pov_agent/
 ├── config.py                 # model + gateway, channel rules, LangSmith object names
 ├── agent.py                  # the deep agent (middleware, tools, Context Hub backend)
 ├── channels.py               # session state + voice/chat style middleware
-├── privacy.py                # detectors, PII middleware (L1), SDK masking (L3)
+├── privacy.py                # PII + secret detectors, PII middleware (L1), SDK masking (L3)
+├── governance.py             # DLP test fixtures, negative tests, file scanning, kill switch
+├── enterprise.py             # IdP identity, tool authz, permission-aware KB, injection guard, attachments
+├── tool_gateway.py           # LangSmith Tool Gateway client: kits, per-user identity, approval interrupts
 ├── tools.py                  # support tools (session-scoped, identity-gated)
 ├── support_data.py           # synthetic accounts, devices, ACR events, help center
 ├── runner.py                 # one way to invoke a turn (traces, evals, notebooks)
 ├── voice.py                  # audio pipeline: caller audio → STT → agent → TTS
-├── modules/                  # walkthrough + prompt-iteration notebooks
+├── modules/                  # walkthrough, DLP governance, and prompt-iteration notebooks
 └── langsmith/
     ├── bootstrap.py          # `pov-bootstrap` — orchestrates every step
     ├── context_hub.py        # pushes prompt + AGENTS.md + skill to the Hub
@@ -306,6 +328,11 @@ src/pov_agent/
     ├── annotation_queues.py  # feedback configs + queue + seeds runs
     ├── evaluators.py         # offline: format, leak, actions, resolution, privacy, parity
     ├── online_eval.py        # online: self-contained channel-format evaluator
+    ├── online_injection_eval.py # online: flags prompt-injection / jailbreak attempts
+    ├── online_retrieval_acl_eval.py # online: flags retrievals that returned unreadable documents
+    ├── red_team.py           # injection, poisoned-document, and jailbreak scenarios
+    ├── admin_api.py          # REST: Gateway policies, API keys, audit logs, retention, alerts
+    ├── ops_reports.py        # chargeback, volume, latency, errors, spikes, CSV export
     ├── offline_eval.py       # runs the offline experiment
     ├── automations.py        # creates the run rules (REST)
     ├── seed_data.py          # the voice + chat scenarios and references

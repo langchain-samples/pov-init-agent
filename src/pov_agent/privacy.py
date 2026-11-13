@@ -22,7 +22,9 @@ Level 2 (the LLM Gateway) is a deployment toggle in ``config.get_model``.
 Both levels share ONE set of detectors (``DETECTORS``) so a pattern added here
 is enforced everywhere. The data shapes mirror smart-TV ACR (automatic content
 recognition) viewer data: device and household identifiers, network
-identifiers, coarse location, and viewing history — plus ordinary account PII.
+identifiers, coarse location, and viewing history — plus ordinary account PII
+and credentials (``SECRET_DETECTORS``: API keys, tokens, private keys,
+connection strings, password assignments).
 """
 
 from __future__ import annotations
@@ -60,11 +62,52 @@ def _regex_detector(pii_type: str, pattern: str, flags: int = 0, group: int = 0)
 
 _DIGIT_WORD = r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)"
 
+# ── Secrets (credentials) ────────────────────────────────────────────────────
+# Anchored to recognizable token shapes so ordinary prose, firmware versions,
+# error codes, and ticket IDs don't trip them. They run before the PII
+# detectors so a key's digits can't be half-claimed by the phone or card rules.
+SECRET_DETECTORS: dict[str, Detector] = {
+    "private_key": _regex_detector(
+        "private_key",
+        r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]+?-----END (?:[A-Z]+ )*PRIVATE KEY-----",
+    ),
+    # scheme://user:password@host — Postgres, MySQL, MongoDB, Redis, AMQP, ...
+    "connection_string": _regex_detector(
+        "connection_string", r"\b[a-z][a-z0-9+.-]{1,20}://[^\s:/@]+:[^\s@/]+@[^\s/\"']+", re.IGNORECASE
+    ),
+    "anthropic_api_key": _regex_detector("anthropic_api_key", r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
+    "openai_api_key": _regex_detector("openai_api_key", r"\bsk-(?!ant-)(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}"),
+    "langsmith_api_key": _regex_detector("langsmith_api_key", r"\blsv2_(?:pt|sk)_[A-Za-z0-9_]{20,}"),
+    "aws_access_key": _regex_detector("aws_access_key", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
+    "aws_secret_key": _regex_detector(
+        "aws_secret_key", r"(?i)aws_secret_access_key[\"'\s:=]+([A-Za-z0-9/+=]{40})", group=1
+    ),
+    "github_token": _regex_detector(
+        "github_token", r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b"
+    ),
+    "slack_token": _regex_detector("slack_token", r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),
+    "google_api_key": _regex_detector("google_api_key", r"\bAIza[A-Za-z0-9_-]{35}"),
+    "stripe_key": _regex_detector("stripe_key", r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}"),
+    "jwt": _regex_detector("jwt", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    # "password: Hunter2!", "my wifi password is Sunset#42", "api_key=...". The
+    # value must contain a digit or symbol, so "the password is wrong" and "I
+    # reset my password" are not flagged (see the negative tests in
+    # governance.NEGATIVE_PROMPTS).
+    "credential": _regex_detector(
+        "credential",
+        r"(?i)\b(?:password|passcode|passwd|pwd|secret|api[_ -]?key|access[_ -]?token|auth[_ -]?token)"
+        r"\b\s*(?:[:=]|\s+is\s+)\s*[\"']?((?=[^\s\"',;]*[\d!@#$%^&*])[^\s\"',;]{6,})",
+        group=1,
+    ),
+}
+SECRET_TYPES = tuple(SECRET_DETECTORS)
+
 # ── Detectors (shared by Level 1 and Level 3) ────────────────────────────────
 # Order matters for Level 1: each type is its own middleware and they run in
 # sequence, so longer numeric patterns (cards) are handled before shorter ones
 # (phones) can match inside them.
 DETECTORS: dict[str, Detector] = {
+    **SECRET_DETECTORS,
     "credit_card": detect_credit_card,
     "ssn": _regex_detector("ssn", r"\b\d{3}-\d{2}-\d{4}\b"),
     "email": detect_email,
@@ -107,9 +150,12 @@ DETECTORS: dict[str, Detector] = {
 
 # Level 1 strategy per type. `redact` replaces with [REDACTED_TYPE]; `mask`
 # keeps the last four characters; `hash` swaps in a stable digest so the model
-# can tell values apart without seeing them. `block` is deliberately unused: it
-# raises and ends the conversation, which is the wrong UX for a support line.
+# can tell values apart without seeing them. `block` is deliberately unused by
+# default: it raises and ends the conversation, which is the wrong UX for a
+# support line. ``build_pii_middleware(strategies=...)`` overrides per type, e.g.
+# to block any request carrying a credential (see the DLP governance module).
 STRATEGIES: dict[str, str] = {
+    **{secret: "redact" for secret in SECRET_TYPES},
     "credit_card": "mask",
     "ssn": "redact",
     "email": "redact",
@@ -143,19 +189,25 @@ def _combined_detector(name: str, pii_types: list[str]) -> Detector:
     return detect
 
 
-def build_pii_middleware() -> list[PIIMiddleware]:
+def build_pii_middleware(strategies: dict[str, str] | None = None) -> list[PIIMiddleware]:
     """Level 1: PII middleware applied to input, output, AND tool results.
 
     PIIMiddleware takes one detector + one strategy per instance, and every
     instance adds before/after-model nodes to the graph. Rather than one
-    instance per type (13 instances = ~26 extra nodes per model call), types are
-    grouped by strategy into three instances. Mask runs first so card numbers
+    instance per type (~26 instances = ~52 extra nodes per model call), types
+    are grouped by strategy into a few instances. ``block`` runs first (a
+    blocked request never gets as far as redaction), then mask, so card numbers
     are handled before the phone pattern could see their digits.
+
+    ``strategies`` overrides ``STRATEGIES`` per type, e.g.
+    ``{t: "block" for t in SECRET_TYPES}`` to refuse any turn carrying a
+    credential instead of redacting it.
     """
+    effective = {**STRATEGIES, **(strategies or {})}
     groups: dict[str, list[str]] = {}
     for pii_type in DETECTORS:
-        groups.setdefault(STRATEGIES[pii_type], []).append(pii_type)
-    order = ("mask", "redact", "hash")
+        groups.setdefault(effective[pii_type], []).append(pii_type)
+    order = ("block", "mask", "redact", "hash")
     return [
         PIIMiddleware(
             f"sensitive_{strategy}",
@@ -201,6 +253,9 @@ SENSITIVE_KEYS = frozenset(
         "ip_address", "mac_address", "device_id", "advertising_id", "household_id",
         "serial", "serial_number", "latitude", "longitude", "content_title",
         "program_title", "full_name", "name_on_account",
+        # Credentials, whatever their value looks like.
+        "password", "passcode", "secret", "api_key", "apikey", "access_token", "auth_token",
+        "refresh_token", "client_secret", "private_key", "connection_string", "authorization",
     }
 )
 
@@ -266,6 +321,22 @@ def _demo() -> None:
     assert len(build_pii_middleware()) == len(set(STRATEGIES.values()))
     mask = _combined_detector("mask", ["credit_card", "tv_serial"])
     assert {m["type"] for m in mask("card 4111 1111 1111 1111, TV QX65A2210457")} == {"credit_card", "tv_serial"}
+
+    # Secrets. Fake values are assembled at runtime so no secret-shaped literal
+    # lives in the repo (secret scanners and push protection stay quiet).
+    from pov_agent.governance import fake_secrets
+
+    for label, value in fake_secrets().items():
+        hits = {m["type"] for m in find_sensitive(f"here you go: {value}")}
+        assert hits & set(SECRET_TYPES), (label, hits)
+        assert value not in redact_text(f"here you go: {value}"), label
+    assert "[REDACTED_CREDENTIAL]" in redact_text("my wifi password is Sunset#42")
+    assert redact_text("the password is wrong and I reset my password yesterday") == (
+        "the password is wrong and I reset my password yesterday"
+    )
+    assert trace_replacer("anything", ["inputs", "password"]) == "[REDACTED_PASSWORD]"
+    blocking = build_pii_middleware({t: "block" for t in SECRET_TYPES})
+    assert blocking[0].strategy == "block" and len(blocking) == 4
     print("privacy self-check passed")
 
 

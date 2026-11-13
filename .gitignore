@@ -1,5 +1,7 @@
 # Secrets — never commit
 .env
+.env.*
+!.env.example
 *.key
 *.pem
 *.crt
@@ -17,6 +19,18 @@ build/
 # Cached synthetic caller audio (regenerated on demand)
 src/pov_agent/langsmith/voice_fixtures/
 bootstrap.log
+
+# Governance demos: kill-switch flag file and exported reports
+.kill_switch.json
+reports/
+
+# Local working files: authenticated API dumps, exported guides, trace extracts
+.scratch/
+
+# Customer / engagement documents — keep out of the (public) repo
+*.docx
+*.xlsx
+*.pdf
 
 # Tooling
 .langgraph_api/
