@@ -248,7 +248,9 @@ Send it an input like the one above and watch the redacted trace appear in LangS
 
 Notebooks in `src/pov_agent/modules/` walk through the same concepts interactively:
 
-- `langsmith_walkthrough.ipynb` — controls in action, tracing, evals, queues.
+- `langsmith_walkthrough.ipynb` — the same PHI/PII controls on a **medical document intake +
+  triage agent** (`src/pov_agent/triage/`) fed by `MockPayload_1.json`: L1 middleware, a
+  Gateway data policy with a custom PHI pattern, L3 masking, tracing, evals, queues.
 - `dlp_governance.ipynb` — DLP enforcement and Gateway governance: secrets detection,
   response-side DLP, redact vs. block vs. alert, file scanning, false-positive testing,
   approved models and egress, rate limits, spend caps and cost alerts, end-to-end tracing
@@ -319,6 +321,7 @@ src/pov_agent/
 ├── support_data.py           # synthetic accounts, devices, ACR events, help center
 ├── runner.py                 # one way to invoke a turn (traces, evals, notebooks)
 ├── voice.py                  # audio pipeline: caller audio → STT → agent → TTS
+├── triage/                   # medical document intake + triage agent (walkthrough notebook)
 ├── modules/                  # walkthrough, DLP governance, and prompt-iteration notebooks
 └── langsmith/
     ├── bootstrap.py          # `pov-bootstrap` — orchestrates every step

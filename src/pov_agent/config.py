@@ -47,10 +47,17 @@ def get_model(model: str | None = None, gateway_headers: dict | None = None, api
     use_gateway = os.environ.get("USE_LANGSMITH_GATEWAY", "true").lower() == "true"
 
     if use_gateway:
-        api_key = api_key or os.environ.get("LANGSMITH_API_KEY_GATEWAY") or os.environ["LANGSMITH_API_KEY"]
+        headers = dict(gateway_headers or {})
+        if api_key is None:
+            api_key = os.environ.get("LANGSMITH_API_KEY_GATEWAY") or os.environ["LANGSMITH_API_KEY"]
+            # A multi-workspace key otherwise resolves to its DEFAULT workspace, and the
+            # gateway reads provider secrets (OPENAI_API_KEY, ...) from that workspace.
+            workspace = os.environ.get("LANGSMITH_WORKSPACE_ID_GATEWAY") or os.environ.get("LANGSMITH_WORKSPACE_ID")
+            if workspace:
+                headers.setdefault("X-Tenant-Id", workspace)
         # The gateway addresses models by bare id (no "provider:" prefix).
         model_name = model.split(":", 1)[-1]
-        extra = {"default_headers": gateway_headers} if gateway_headers else {}
+        extra = {"default_headers": headers} if headers else {}
         return init_chat_model(
             model_name,
             model_provider="openai",
