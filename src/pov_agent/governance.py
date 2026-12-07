@@ -160,6 +160,9 @@ ACR_GATEWAY_PATTERN = (
     r"|\b(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\b"  # IPv4
     r"|-?[0-9]{1,3}\.[0-9]{3,}\s*,\s*-?[0-9]{1,3}\.[0-9]{3,}"                     # coordinates
     r"|\"(?:content_title|program_title)\"\s*:\s*\"[^\"]+\")"                     # title in an ACR record
+    r"|\"(?:content_title|program_title)\"\s*:\s*\"[^\"]+\""                     # title in an ACR record
+    r"|\b(?:[0-9]{4}[ -]?){3}[0-9]{4}\b"                                          # card: Visa/MC/Discover (16)
+    r"|\b3[47][0-9]{2}[ -]?[0-9]{6}[ -]?[0-9]{5}\b)"                              # card: Amex (15)
 )
 
 
